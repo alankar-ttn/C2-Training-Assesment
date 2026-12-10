@@ -4,7 +4,9 @@ import contextlib
 import logging
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from pathlib import Path
+
+from fastapi.responses import FileResponse, JSONResponse
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
@@ -95,6 +97,12 @@ app.mount("/mcp", RequireKey(mcp_app))
 
 class AskBody(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/", include_in_schema=False)
+def ui():
+    """Chat UI. It holds no data itself; every question goes through POST /ask with the chosen key."""
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
 @app.get("/health")

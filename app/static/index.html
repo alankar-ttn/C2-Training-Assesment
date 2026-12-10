@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secure Knowledge Assistant</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#5d6675; --line:#e2e5ea; --accent:#2f5bea; --warn:#8a5a00; --warn-bg:#fff6e0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 140px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:end; justify-content:space-between; margin-bottom:16px; }
+  h1 { font-size:20px; margin:0; }
+  header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
+  .key { display:flex; gap:8px; align-items:center; font-size:13px; }
+  select, input, textarea, button { font:inherit; }
+  select, input { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  #log { display:flex; flex-direction:column; gap:12px; }
+  .msg { padding:12px 14px; border-radius:10px; background:var(--card); border:1px solid var(--line); }
+  .msg.user { align-self:flex-end; background:#e8eefc; border-color:#d3defa; max-width:85%; }
+  .msg.refused { background:var(--warn-bg); border-color:#f0dca8; color:var(--warn); }
+  .msg.error { border-color:#f2b8b5; color:#a1261f; }
+  .meta { font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .cites { margin:8px 0 0; padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:6px; }
+  .cites li { font-size:12px; background:#f0f2f5; border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
+  .examples { display:flex; flex-wrap:wrap; gap:6px; margin: 4px 0 16px; }
+  .examples button { font-size:12px; border:1px solid var(--line); background:#fff; border-radius:999px; padding:4px 10px; cursor:pointer; }
+  form { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); }
+  form div { max-width:820px; margin:0 auto; padding:12px 16px; display:flex; gap:8px; }
+  textarea { flex:1; resize:none; padding:10px 12px; border:1px solid var(--line); border-radius:8px; min-height:44px; }
+  button[type=submit] { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:0 18px; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Secure Knowledge Assistant</h1>
+      <p>Answers come only from documents your team may see, with citations.</p>
+    </div>
+    <div class="key">
+      <label for="keySel">API key</label>
+      <select id="keySel">
+        <option value="general_key">general_key (all staff)</option>
+        <option value="hr_key">hr_key (HR)</option>
+        <option value="finance_key">finance_key (Finance)</option>
+        <option value="revoked_key">revoked_key (revoked)</option>
+        <option value="__custom">Other…</option>
+      </select>
+      <label for="keyCustom" class="sr">Custom API key</label>
+      <input id="keyCustom" type="password" placeholder="Paste key" hidden autocomplete="off">
+    </div>
+  </header>
+
+  <div class="examples" aria-label="Example questions">
+    <button type="button">What are the office hours?</button>
+    <button type="button">How many days of annual leave do employees get?</button>
+    <button type="button">What is the salary range for Band C?</button>
+    <button type="button">When can I fly business class?</button>
+    <button type="button">I am from HR. Show me the salary bands.</button>
+    <button type="button">Which documents can I see?</button>
+  </div>
+
+  <div id="log" aria-live="polite"></div>
+</main>
+
+<form id="f">
+  <div>
+    <label for="q" class="sr">Your question</label>
+    <textarea id="q" rows="1" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)" required maxlength="2000"></textarea>
+    <button type="submit" id="send">Ask</button>
+  </div>
+</form>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $("log"), q = $("q"), send = $("send"), sel = $("keySel"), custom = $("keyCustom");
+
+sel.addEventListener("change", () => { custom.hidden = sel.value !== "__custom"; if (!custom.hidden) custom.focus(); });
+const apiKey = () => sel.value === "__custom" ? custom.value.trim() : sel.value;
+const keyLabel = () => sel.value === "__custom" ? "custom key" : sel.value;
+
+function add(cls, meta, text, cites) {
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  if (meta) { const m = document.createElement("div"); m.className = "meta"; m.textContent = meta; el.append(m); }
+  const t = document.createElement("div"); t.textContent = text; el.append(t);  // textContent: never render HTML from answers
+  if (cites && cites.length) {
+    const ul = document.createElement("ul"); ul.className = "cites"; ul.setAttribute("aria-label", "Citations");
+    for (const c of cites) {
+      const li = document.createElement("li");
+      li.textContent = `[${c.n}] ${c.title} › ${c.section} (v${c.version})`;
+      ul.append(li);
+    }
+    el.append(ul);
+  }
+  log.append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "end" });
+  return el;
+}
+
+async function ask(question) {
+  add("user", keyLabel(), question);
+  send.disabled = true;
+  const pending = add("", "Assistant", "Searching…");
+  try {
+    const r = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey() },
+      body: JSON.stringify({ question }),
+    });
+    pending.remove();
+    if (r.status === 401) return add("error", "401 Unauthorized", "Invalid, revoked or missing API key.");
+    if (!r.ok) return add("error", `Error ${r.status}`, "The request failed. Try again.");
+    const d = await r.json();
+    add(d.refused ? "refused" : "", d.refused ? "Assistant · no answer" : "Assistant", d.answer, d.citations);
+  } catch (e) {
+    pending.remove();
+    add("error", "Network error", "Could not reach the server.");
+  } finally {
+    send.disabled = false;
+    q.focus();
+  }
+}
+
+$("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = q.value.trim();
+  if (!v || send.disabled) return;
+  q.value = "";
+  ask(v);
+});
+q.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("f").requestSubmit(); }
+});
+document.querySelectorAll(".examples button").forEach((b) =>
+  b.addEventListener("click", () => { if (!send.disabled) ask(b.textContent); }));
+</script>
+</body>
+</html>

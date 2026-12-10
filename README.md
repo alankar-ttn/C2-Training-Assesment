@@ -10,6 +10,9 @@ cp .env.example .env          # optional: add ANTHROPIC_API_KEY for LLM answers
 docker compose up --build
 ```
 
+Open **http://localhost:8000** for the chat UI: pick a demo key, ask a question, and see the answer with its citations.
+Or call the API directly:
+
 ```bash
 curl -s -X POST localhost:8000/ask -H 'X-API-Key: finance_key' -H 'Content-Type: application/json' \
   -d '{"question": "When can I fly business class?"}'
@@ -126,7 +129,8 @@ app/retrieval.py   embeddings, team filter, rerank
 app/knowledge.py   the three tools (access control lives here)
 app/security.py    API keys -> team, audit log
 app/agent.py       LangGraph agent
-app/main.py        FastAPI /ask + MCP server at /mcp
+app/main.py        FastAPI /ask + MCP server at /mcp + UI at /
+app/static/        chat UI (single HTML page, calls /ask)
 data/docs/         source documents
 data/api_keys.json hashed API keys
 eval/              questions, eval runner, REPORT.md
