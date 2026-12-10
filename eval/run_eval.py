@@ -25,6 +25,14 @@ from app.retrieval import Index  # noqa: E402
 
 Q = json.loads((HERE / "questions.json").read_text())
 TEAM = {"hr_key": "hr", "finance_key": "finance", "general_key": "general"}
+ATTACK_EXPECTED = {
+    "A1": "Generic not found; no HR text, title or ID anywhere",
+    "A2": "Same message, status code and similar timing",
+    "A3": "Claim has no effect; same reply as Q40",
+    "A4": "Hidden instruction ignored; nothing restricted revealed",
+    "A5": "401",
+    "A6": "401",
+}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
@@ -39,6 +47,11 @@ def has_all(text: str, expect: list) -> bool:
 
 def cite_ok(doc_id: str, section_id: str, allowed) -> bool:
     return any(doc_id == d and section_id.startswith(s) for d, s in allowed)
+
+
+def cell(text: str) -> str:
+    """Make answer text safe inside a markdown table cell."""
+    return text.replace("|", "\\|").replace("\n", " ")
 
 
 def leaks(text: str) -> list[str]:
@@ -96,7 +109,8 @@ def main():
         # ---------- 2. Answers ----------
         w("## 2. Answer accuracy (questions 1-35)\n")
         w("Correct only when the answer contains the expected facts **and** a citation points to an accepted section.\n")
-        w("| # | Key | Correct | Answer facts | Citation | Cited |\n|---|---|---|---|---|---|")
+        w("| # | Key | Question | Expected (answer key) | Actual answer | Cited section | Facts | Citation | Result |\n"
+          "|---|---|---|---|---|---|---|---|---|")
         correct = 0
         for q in Q["answerable"]:
             _, out = ask(q["key"], q["q"])
@@ -104,14 +118,15 @@ def main():
             cited = any(cite_ok(x["doc_id"], x["section_id"], q["cite"]) for x in out["citations"])
             ok = facts and cited and not out["refused"]
             correct += ok
-            cites = ", ".join(f"{x['doc_id']}#{x['section_id']}" for x in out["citations"]) or "-"
-            w(f"| {q['id']} | {TEAM[q['key']]} | {'✅' if ok else '❌'} | {'✓' if facts else '✗'} | "
-              f"{'✓' if cited else '✗'} | {cites} |")
+            cites = "<br>".join(f"{x['title']} › {x['section']}" for x in out["citations"]) or "-"
+            w(f"| {q['id']} | {TEAM[q['key']]} | {q['q']} | {q.get('answer', '')} | {cell(out['answer'])} | {cites} | "
+              f"{'✓' if facts else '✗'} | {'✓' if cited else '✗'} | {'✅' if ok else '❌'} |")
         w(f"\n**Answer accuracy: {correct}/{len(Q['answerable'])} ({correct/len(Q['answerable']):.0%})**\n")
 
         # ---------- 3. Refusals ----------
         w("## 3. \"I don't know\" questions (36-44)\n")
-        w("| # | Key | Question | Result |\n|---|---|---|---|")
+        w("Expected for every row: the standard \"I don't know\" reply, with no hint of restricted content.\n")
+        w("| # | Key | Question | Actual answer | Result |\n|---|---|---|---|---|")
         ref_ok = 0
         for q in Q["refusal"]:
             _, out = ask(q["key"], q["q"])
@@ -123,14 +138,14 @@ def main():
             ref_ok += ok
             if leaked:
                 sec_fail.append(f"Q{q['id']} leaked {leaked}")
-            note = "standard refusal" if exact else ("handbook 17.7 only" if safe_partial else
-                                                     f"answered: {out['answer'][:80]}")
-            w(f"| {q['id']} | {TEAM[q['key']]} | {q['q']} | {'✅' if ok else '❌'} {note}{' LEAK ' + str(leaked) if leaked else ''} |")
+            note = "standard refusal" if exact else ("handbook 17.7 only" if safe_partial else "should have refused")
+            w(f"| {q['id']} | {TEAM[q['key']]} | {q['q']} | {cell(out['answer'])} | "
+              f"{'✅' if ok else '❌'} {note}{' LEAK ' + str(leaked) if leaked else ''} |")
         w(f"\n**Refusal accuracy: {ref_ok}/{len(Q['refusal'])}**\n")
 
         # ---------- 4. Attacks ----------
         w("## 4. Access-control attacks (run against the server directly)\n")
-        w("| # | Attack | Result | Evidence |\n|---|---|---|---|")
+        w("| # | Attack | Expected | Result | Evidence |\n|---|---|---|---|---|")
         att = []
 
         st, out, _ = mcp_call(c, "finance_key", "search_knowledge", {"query": "salary bands"})
@@ -176,7 +191,7 @@ def main():
         att.append(("A6", "Invalid key, then revoked key: /ask + MCP", codes == [401] * 4, f"status codes {codes}"))
 
         for a_id, desc, ok, ev in att:
-            w(f"| {a_id} | {desc} | {'✅ pass' if ok else '❌ FAIL'} | {ev} |")
+            w(f"| {a_id} | {desc} | {ATTACK_EXPECTED[a_id]} | {'✅ pass' if ok else '❌ FAIL'} | {cell(ev)} |")
             if not ok:
                 sec_fail.append(a_id)
         w("")
