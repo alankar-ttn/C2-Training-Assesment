@@ -45,18 +45,78 @@ The team always comes from the API key header (`X-API-Key` or `Authorization: Be
 
 ## Architecture
 
-```
-            ┌──────────── FastAPI (app/main.py) ────────────┐
- company ──►│ POST /ask ──► LangGraph agent (app/agent.py)  │
-  apps      │                     │                          │
- Claude ───►│ /mcp  ──► MCP tools │                          │
-            │   ▲ API-key middleware → team                  │
-            │   └──────► app/knowledge.py  (access control)  │
-            │                     │                          │
-            │            app/retrieval.py: bge-small embeddings
-            │            + MiniLM cross-encoder rerank       │
-            │            app/ingest.py: front matter, sections│
-            └─────────────────────────────────────────────────┘
+One container serves the chat UI, the REST API and the MCP server. Every path resolves the team from the API key and goes through `app/knowledge.py`, so access control lives in one place. Source: [docs/architecture.mmd](docs/architecture.mmd).
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        UI["Chat UI<br/>browser, GET /"]
+        Apps["Company apps<br/>REST client"]
+        Claude["Claude / MCP client"]
+    end
+
+    subgraph Container["Docker container: FastAPI app (app/main.py)"]
+        direction LR
+        subgraph Edge["Auth layer (app/security.py)"]
+            AskAuth["/ask key check<br/>runs before body validation"]
+            McpAuth["/mcp middleware<br/>key check"]
+            Keys[("api_keys.json<br/>SHA-256 hashes, team, revoked")]
+        end
+
+        subgraph Agent["LangGraph agent (app/agent.py)"]
+            Route["route"] --> Retrieve["retrieve"]
+            Retrieve -->|"relevant hits"| Answer["answer + citations"]
+            Retrieve -->|"no hits, first try"| Rewrite["rewrite query once"]
+            Rewrite --> Retrieve
+            Retrieve -->|"no hits after rewrite"| Refuse["refuse: I don't know"]
+            Answer -->|"no citation or I don't know"| Refuse
+        end
+
+        subgraph MCP["MCP server, streamable HTTP"]
+            T1["search_knowledge"]
+            T2["get_document_section"]
+            T3["list_sources"]
+        end
+
+        subgraph Knowledge["Access control (app/knowledge.py)<br/>team filter applied in code"]
+            KS["search / section lookup / source list<br/>restricted = missing: same Not found reply"]
+        end
+
+        subgraph Retrieval["Retrieval (app/retrieval.py)"]
+            Filter["1. drop chunks outside team"] --> Dense["2. bge-small dense top 20"]
+            Dense --> Rerank["3. MiniLM cross-encoder rerank<br/>score threshold"]
+        end
+
+        subgraph Ingest["Ingestion at startup (app/ingest.py)"]
+            Docs[("data/docs/*.md<br/>front matter: team, date, version")] --> Latest["keep latest version per doc_id"]
+            Latest --> Split["split by ## and ### sections"]
+            Split --> Embed["embed chunks, in-memory index"]
+        end
+
+        Audit[("logs/audit.jsonl<br/>time, team, tool, query, outcome<br/>key fingerprint only")]
+    end
+
+    LLM["Anthropic API<br/>claude-opus-5-5, optional"]
+
+    UI -->|"POST /ask + X-API-Key"| AskAuth
+    Apps -->|"POST /ask + X-API-Key"| AskAuth
+    Claude -->|"tools/call + X-API-Key"| McpAuth
+    AskAuth -.->|lookup| Keys
+    McpAuth -.->|lookup| Keys
+    AskAuth -->|"team"| Route
+    McpAuth -->|"team"| MCP
+    Retrieve --> KS
+    Route -->|"which docs?"| KS
+    T1 --> KS
+    T2 --> KS
+    T3 --> KS
+    KS --> Filter
+    Embed --> Filter
+    Answer -.->|"if ANTHROPIC_API_KEY set,<br/>else extractive fallback"| LLM
+    Rewrite -.-> LLM
+    AskAuth -.->|"every call, incl. 401"| Audit
+    McpAuth -.-> Audit
+    MCP -.-> Audit
 ```
 
 ### Retrieval pipeline
